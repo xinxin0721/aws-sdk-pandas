@@ -1186,6 +1186,54 @@ def test_sanitize_dataframe_column_names():
     ).equals(pd.DataFrame({"a": [1, 2], "a_1": [3, 4], "a_1_1": [5, 6]}))
 
 
+def test_sanitize_duplicate_columns_rename_focused():
+    """Focused test: A, a, a_1 清洗后产生二次重复，rename 递归处理为 a, a_1, a_1_1。
+
+    sanitize 阶段: A→a, a→a, a_1→a_1  产生重复 [a, a, a_1]
+    rename 第一轮: a→a, a→a_1, a_1→a_1  产生二次重复 [a, a_1, a_1]
+    rename 第二轮: a→a, a_1→a_1, a_1→a_1_1  最终 [a, a_1, a_1_1]
+    """
+    df = pd.DataFrame({"A": [1, 2], "a": [3, 4], "a_1": [5, 6]})
+    result = wr.catalog.sanitize_dataframe_columns_names(df=df, handle_duplicate_columns="rename")
+    assert list(result.columns) == ["a", "a_1", "a_1_1"]
+    assert result["a"].tolist() == [1, 2]
+    assert result["a_1"].tolist() == [3, 4]
+    assert result["a_1_1"].tolist() == [5, 6]
+    assert len(result.columns) == 3
+
+
+def test_sanitize_duplicate_columns_drop_focused():
+    """Focused test: drop 模式只保留首个重复列，丢弃后续同名列及其数据。"""
+    df = pd.DataFrame({"A": [1, 2], "a": [3, 4], "a_1": [5, 6]})
+    result = wr.catalog.sanitize_dataframe_columns_names(df=df, handle_duplicate_columns="drop")
+    # A→a 与 a→a 重复，保留第一列 (原 A 列数据 [1,2])；a_1→a_1 唯一保留
+    assert list(result.columns) == ["a", "a_1"]
+    assert result["a"].tolist() == [1, 2]
+    assert result["a_1"].tolist() == [5, 6]
+    assert len(result.columns) == 2
+
+    # 纯重复场景：所有同名列只留第一个
+    df2 = pd.DataFrame({"A": [10, 20], "a": [30, 40]})
+    result2 = wr.catalog.sanitize_dataframe_columns_names(df=df2, handle_duplicate_columns="drop")
+    assert list(result2.columns) == ["a"]
+    assert result2["a"].tolist() == [10, 20]
+
+
+def test_s3_write_sanitize_duplicate_columns_blocked():
+    """S3 写表路径 _sanitize: 默认 warn 分支发出 UserWarning 后被 duplicate check 拦截。
+
+    _sanitize 内部调用 sanitize_dataframe_columns_names(df) 使用默认 handle_duplicate_columns="warn"，
+    sanitize 后仍保留重复列名，随后 check_duplicated_columns 抛出 InvalidDataFrame。
+    """
+    from awswrangler.s3._write import _sanitize
+
+    df = pd.DataFrame({"A": [1, 2], "a": [3, 4], "b": [5, 6]})
+
+    with pytest.warns(UserWarning, match=r"Duplicate"):
+        with pytest.raises(wr.exceptions.InvalidDataFrame, match="duplicated column names"):
+            _sanitize(df=df, dtype={}, partition_cols=[])
+
+
 def test_sanitize_names():
     assert wr.catalog.sanitize_column_name("CamelCase") == "camelcase"
     assert wr.catalog.sanitize_column_name("CamelCase2") == "camelcase2"

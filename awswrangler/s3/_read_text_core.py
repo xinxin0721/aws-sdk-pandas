@@ -43,6 +43,7 @@ def _read_text_chunked(
     use_threads: bool | int,
     version_id: str | None = None,
 ) -> Iterator[pd.DataFrame]:
+    pandas_kwargs = pandas_kwargs.copy()
     mode, encoding, newline = _get_read_details(path=path, pandas_kwargs=pandas_kwargs)
     with open_s3_object(
         path=path,
@@ -99,6 +100,7 @@ def _read_text_file(
     s3_additional_kwargs: dict[str, str] | None,
     dataset: bool,
 ) -> pd.DataFrame:
+    pandas_kwargs = pandas_kwargs.copy()
     mode, encoding, newline = _get_read_details(path=path, pandas_kwargs=pandas_kwargs)
     try:
         with open_s3_object(

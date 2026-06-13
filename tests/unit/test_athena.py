@@ -1186,6 +1186,34 @@ def test_sanitize_dataframe_column_names():
     ).equals(pd.DataFrame({"a": [1, 2], "a_1": [3, 4], "a_1_1": [5, 6]}))
 
 
+def test_sanitize_columns_rename_secondary_duplicates():
+    """Sanitize + rename: A, a, a_1 produce secondary duplicates resolved as a, a_1, a_1_1."""
+    df = pd.DataFrame({"A": [1, 2], "a": [3, 4], "a_1": [5, 6]})
+    result = wr.catalog.sanitize_dataframe_columns_names(df=df, handle_duplicate_columns="rename")
+    assert list(result.columns) == ["a", "a_1", "a_1_1"]
+    assert result["a"].tolist() == [1, 2]
+    assert result["a_1"].tolist() == [3, 4]
+    assert result["a_1_1"].tolist() == [5, 6]
+
+
+def test_sanitize_columns_drop_keeps_first_duplicate():
+    """Sanitize + drop: only the first occurrence of each duplicate column is retained."""
+    df = pd.DataFrame({"A": [1, 2], "a": [3, 4], "a_1": [5, 6]})
+    result = wr.catalog.sanitize_dataframe_columns_names(df=df, handle_duplicate_columns="drop")
+    assert list(result.columns) == ["a", "a_1"]
+    assert result["a"].tolist() == [1, 2]
+    assert result["a_1"].tolist() == [5, 6]
+
+
+def test_sanitize_columns_warn_blocks_to_parquet_write():
+    """Default warn emits UserWarning, then duplicate check in to_parquet raises InvalidDataFrame."""
+    df = pd.DataFrame({"A": [1, 2], "a": [3, 4]})
+    with patch("awswrangler._utils.client"):
+        with pytest.warns(UserWarning, match="Duplicate"):
+            with pytest.raises(wr.exceptions.InvalidDataFrame, match="duplicated column names"):
+                wr.s3.to_parquet(df, path="s3://bucket/prefix/", database="test_db", table="test_table", dataset=True)
+
+
 def test_sanitize_names():
     assert wr.catalog.sanitize_column_name("CamelCase") == "camelcase"
     assert wr.catalog.sanitize_column_name("CamelCase2") == "camelcase2"

@@ -467,6 +467,42 @@ def test_list_vectors_chunked_respects_max_items() -> None:
 
 
 # ---------------------------------------------------------------------------
+# list_vectors — chunked parameter validation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("bad_chunked", [-1, 0])
+def test_list_vectors_chunked_rejects_non_positive_int(bad_chunked: int) -> None:
+    client = MagicMock()
+    with _patch_client(client):
+        with pytest.raises(exceptions.InvalidArgumentValue, match="positive integer"):
+            wr.s3.list_vectors(vector_bucket="b", index="i", chunked=bad_chunked)
+    client.list_vectors.assert_not_called()
+
+
+def test_list_vectors_chunked_true_returns_page_iterator() -> None:
+    client = MagicMock()
+    client.list_vectors.side_effect = [
+        {"vectors": [{"key": "a"}, {"key": "b"}], "nextToken": "tok"},
+        {"vectors": [{"key": "c"}]},
+    ]
+    with _patch_client(client):
+        it = wr.s3.list_vectors(vector_bucket="b", index="i", chunked=True)
+        frames = list(it)
+    assert [f["key"].tolist() for f in frames] == [["a", "b"], ["c"]]
+
+
+def test_list_vectors_chunked_2_yields_fixed_size_frames() -> None:
+    client = MagicMock()
+    client.list_vectors.return_value = {
+        "vectors": [{"key": f"k{i}"} for i in range(5)],
+    }
+    with _patch_client(client):
+        frames = list(wr.s3.list_vectors(vector_bucket="b", index="i", chunked=2))
+    assert [len(f) for f in frames] == [2, 2, 1]
+
+
+# ---------------------------------------------------------------------------
 # query_vectors
 # ---------------------------------------------------------------------------
 

@@ -210,6 +210,11 @@ def list_vectors(
     -------
         DataFrame with columns ``key`` and (optionally) ``vector``, ``metadata`` — or an iterator of such DataFrames when ``chunked`` is truthy.
     """
+    if isinstance(chunked, int) and not isinstance(chunked, bool) and chunked <= 0:
+        raise exceptions.InvalidArgumentValue(
+            f"`chunked` must be ``False``, ``True``, or a positive integer; got {chunked}."
+        )
+
     target = _resolve_target(
         vector_bucket=vector_bucket, vector_bucket_arn=vector_bucket_arn, index=index, index_arn=index_arn
     )

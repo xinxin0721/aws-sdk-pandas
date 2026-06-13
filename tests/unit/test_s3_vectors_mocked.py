@@ -399,6 +399,46 @@ def test_list_vectors_uses_parallel_segments() -> None:
     assert sorted(df["key"].tolist()) == ["seg0", "seg1", "seg2", "seg3"]
 
 
+def test_list_vectors_parallel_segments_with_max_items() -> None:
+    """Parallel-segment path with max_items: each segment gets a per-segment cap,
+    segmentCount/segmentIndex are set correctly, and the final result is truncated."""
+    client = MagicMock()
+
+    # Every segment returns 3 records in a single page — more than the per-segment cap.
+    def _fake_list(**kw: Any) -> dict[str, Any]:
+        seg = kw["segmentIndex"]
+        return {"vectors": [{"key": f"s{seg}_{i}"} for i in range(3)]}
+
+    client.list_vectors.side_effect = _fake_list
+
+    n_segments = 4
+    max_items = 5
+    # per_segment_cap = max_items // n_segments + 1 = 5 // 4 + 1 = 2
+    per_segment_cap = max_items // n_segments + 1
+
+    with _patch_client(client):
+        df = wr.s3.list_vectors(
+            vector_bucket="b",
+            index="i",
+            max_items=max_items,
+            use_threads=n_segments,
+        )
+
+    # One API call per segment (each segment fits in a single page).
+    assert client.list_vectors.call_count == n_segments
+
+    # Verify segmentCount and segmentIndex on every call.
+    seen_indexes: list[int] = []
+    for call in client.list_vectors.call_args_list:
+        assert call.kwargs["segmentCount"] == n_segments
+        seen_indexes.append(call.kwargs["segmentIndex"])
+    assert sorted(seen_indexes) == list(range(n_segments))
+
+    # Each segment yields at most per_segment_cap items (internal truncation).
+    # 4 segments × 2 items = 8, then final truncation to max_items=5.
+    assert len(df) == max_items
+
+
 def test_list_vectors_max_items_truncates() -> None:
     client = MagicMock()
     client.list_vectors.return_value = {

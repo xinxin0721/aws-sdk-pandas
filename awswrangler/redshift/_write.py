@@ -6,6 +6,7 @@ import logging
 from typing import TYPE_CHECKING, Literal, get_args
 
 import boto3
+import pyarrow as pa
 
 import awswrangler.pandas as pd
 from awswrangler import _databases as _db_utils
@@ -705,7 +706,16 @@ def copy(  # noqa: PLR0913
     """
     path = path[:-1] if path.endswith("*") else path
     path = path if path.endswith("/") else f"{path}/"
-    column_names = list(df.columns) if use_column_names else []
+    if use_column_names:
+        if index:
+            index_columns = [
+                str(field.name) for field in pa.Schema.from_pandas(df=df[[]], preserve_index=True)
+            ]
+            column_names = index_columns + list(df.columns)
+        else:
+            column_names = list(df.columns)
+    else:
+        column_names = []
     if s3.list_objects(path=path, boto3_session=boto3_session, s3_additional_kwargs=s3_additional_kwargs):
         raise exceptions.InvalidArgument(
             f"The received S3 path ({path}) is not empty. "

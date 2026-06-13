@@ -1375,6 +1375,72 @@ def test_copy_upsert_with_column_names(
     assert len(df.columns) == len(df4.columns)
 
 
+def test_copy_with_named_index_and_column_names(
+    path: str, redshift_table: str, redshift_con: redshift_connector.Connection, databases_parameters: dict[str, Any]
+) -> None:
+    df = pd.DataFrame({"id": list(range(10)), "val": list(range(10, 20))}).set_index("id")
+
+    # Overwrite
+    wr.redshift.copy(
+        df=df,
+        path=path,
+        con=redshift_con,
+        schema="public",
+        table=redshift_table,
+        mode="overwrite",
+        index=True,
+        iam_role=databases_parameters["redshift"]["role"],
+        use_column_names=True,
+    )
+    df2 = wr.redshift.read_sql_query(sql=f"SELECT * FROM public.{redshift_table} ORDER BY id", con=redshift_con)
+    assert len(df2) == 10
+    assert "id" in df2.columns
+    assert "val" in df2.columns
+    assert df2["id"].to_list() == list(range(10))
+
+    # Upsert
+    df3 = pd.DataFrame({"id": list(range(5, 15)), "val": list(range(100, 110))}).set_index("id")
+    path2 = f"{path}upsert/named_index/"
+    wr.redshift.copy(
+        df=df3,
+        path=path2,
+        con=redshift_con,
+        schema="public",
+        table=redshift_table,
+        mode="upsert",
+        index=True,
+        primary_keys=["id"],
+        iam_role=databases_parameters["redshift"]["role"],
+        use_column_names=True,
+    )
+    df4 = wr.redshift.read_sql_query(sql=f"SELECT * FROM public.{redshift_table} ORDER BY id", con=redshift_con)
+    assert len(df4) == 15
+    assert df4["id"].to_list() == list(range(15))
+
+
+def test_copy_with_unnamed_index_and_column_names(
+    path: str, redshift_table: str, redshift_con: redshift_connector.Connection, databases_parameters: dict[str, Any]
+) -> None:
+    df = pd.DataFrame({"val": list(range(10))})
+
+    wr.redshift.copy(
+        df=df,
+        path=path,
+        con=redshift_con,
+        schema="public",
+        table=redshift_table,
+        mode="overwrite",
+        index=True,
+        iam_role=databases_parameters["redshift"]["role"],
+        use_column_names=True,
+    )
+    df2 = wr.redshift.read_sql_query(sql=f"SELECT * FROM public.{redshift_table}", con=redshift_con)
+    assert len(df2) == 10
+    assert "__index_level_0__" in df2.columns
+    assert "val" in df2.columns
+    assert sorted(df2["val"].to_list()) == list(range(10))
+
+
 def test_to_sql_with_identity_column(redshift_table: str, redshift_con: redshift_connector.Connection) -> None:
     schema = "public"
     with redshift_con.cursor() as cursor:

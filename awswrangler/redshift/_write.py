@@ -705,7 +705,27 @@ def copy(  # noqa: PLR0913
     """
     path = path[:-1] if path.endswith("*") else path
     path = path if path.endswith("/") else f"{path}/"
-    column_names = list(df.columns) if use_column_names else []
+    if use_column_names:
+        column_names: list[str] = list(df.columns)
+        if index:
+            import pyarrow as pa
+
+            # Infer the index column names exactly as PyArrow will write them into the
+            # Parquet file (pa.Schema.from_pandas uses the same naming convention that
+            # pa.Table.from_pandas uses when persisting the index).
+            try:
+                fields = pa.Schema.from_pandas(df=df[[]], preserve_index=True)
+            except AttributeError as ae:
+                if "'Index' object has no attribute 'head'" not in str(ae):
+                    raise
+                # Workaround for pandas 1.4.x with extension dtypes where
+                # preserve_index=True fails on an empty DataFrame slice.
+                fields = pa.Schema.from_pandas(
+                    df=df.reset_index().drop(columns=list(df.columns)), preserve_index=False
+                )
+            column_names = column_names + [str(f.name) for f in fields]
+    else:
+        column_names = []
     if s3.list_objects(path=path, boto3_session=boto3_session, s3_additional_kwargs=s3_additional_kwargs):
         raise exceptions.InvalidArgument(
             f"The received S3 path ({path}) is not empty. "

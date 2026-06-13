@@ -1657,3 +1657,70 @@ def test_copy_serialize_to_json_super(
     df_res["text"] = df_res["text"].apply(json.loads)
 
     assert_pandas_equals(df, df_res)
+
+
+def test_copy_with_named_index_and_column_names(
+    path: str, redshift_table: str, redshift_con: redshift_connector.Connection, databases_parameters: dict[str, Any]
+) -> None:
+    df = pd.DataFrame({"val": [10, 20, 30]})
+    df.index = pd.Index([100, 200, 300], name="my_id")
+
+    wr.redshift.copy(
+        df=df,
+        path=f"{path}test_copy_named_index/",
+        con=redshift_con,
+        schema="public",
+        table=redshift_table,
+        mode="overwrite",
+        index=True,
+        use_column_names=True,
+        iam_role=databases_parameters["redshift"]["role"],
+    )
+
+    df2 = wr.redshift.unload(
+        sql=f"SELECT * FROM public.{redshift_table} ORDER BY my_id",
+        con=redshift_con,
+        iam_role=databases_parameters["redshift"]["role"],
+        path=f"{path}test_copy_named_index_unload/",
+        keep_files=False,
+    )
+
+    assert len(df2) == 3
+    # Both the data column and the index column must be present
+    assert "my_id" in df2.columns
+    assert "val" in df2.columns
+    assert df2["my_id"].tolist() == [100, 200, 300]
+    assert df2["val"].tolist() == [10, 20, 30]
+
+
+def test_copy_with_unnamed_index_and_column_names(
+    path: str, redshift_table: str, redshift_con: redshift_connector.Connection, databases_parameters: dict[str, Any]
+) -> None:
+    df = pd.DataFrame({"val": [10, 20, 30]})
+
+    wr.redshift.copy(
+        df=df,
+        path=f"{path}test_copy_unnamed_index/",
+        con=redshift_con,
+        schema="public",
+        table=redshift_table,
+        mode="overwrite",
+        index=True,
+        use_column_names=True,
+        iam_role=databases_parameters["redshift"]["role"],
+    )
+
+    df2 = wr.redshift.unload(
+        sql=f"SELECT * FROM public.{redshift_table}",
+        con=redshift_con,
+        iam_role=databases_parameters["redshift"]["role"],
+        path=f"{path}test_copy_unnamed_index_unload/",
+        keep_files=False,
+    )
+
+    assert len(df2) == 3
+    # PyArrow names unnamed RangeIndex columns as "__index_level_0__"
+    assert "__index_level_0__" in df2.columns
+    assert "val" in df2.columns
+    assert sorted(df2["__index_level_0__"].tolist()) == [0, 1, 2]
+    assert sorted(df2["val"].tolist()) == [10, 20, 30]

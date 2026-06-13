@@ -1,9 +1,11 @@
 import logging
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
 
 import awswrangler as wr
+from awswrangler import exceptions
 from awswrangler.s3._s3_tables_catalog import _build_catalog_properties, _parse_table_bucket_arn
 
 logging.getLogger("awswrangler").setLevel(logging.DEBUG)
@@ -148,3 +150,143 @@ def test_read_limit(s3_table_namespace):
 
     df_out = wr.s3.from_iceberg(table_bucket_arn=bucket_arn, namespace=namespace, table_name="test_limit", limit=3)
     assert len(df_out) == 3
+
+
+# ---------------------------------------------------------------------------
+# Unit tests with mocked PyIceberg catalog (no AWS credentials required)
+# ---------------------------------------------------------------------------
+
+_MOCK_ARN = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-bucket"
+_MOCK_NS = "test_ns"
+_MOCK_TABLE = "test_table"
+
+
+def _mock_load_catalog(mock_catalog):
+    """Return a context manager that patches _load_catalog to return *mock_catalog*."""
+    return patch(
+        "awswrangler.s3._s3_tables_catalog._load_catalog",
+        return_value=mock_catalog,
+    )
+
+
+def test_to_iceberg_invalid_mode_raises():
+    df = pd.DataFrame({"id": [1, 2]})
+
+    with pytest.raises(exceptions.InvalidArgumentValue, match="mode"):
+        wr.s3.to_iceberg(
+            df=df,
+            table_bucket_arn=_MOCK_ARN,
+            namespace=_MOCK_NS,
+            table_name=_MOCK_TABLE,
+            mode="replace",
+        )
+
+
+def test_to_iceberg_invalid_mode_no_side_effects():
+    """Ensure invalid mode does not call append() or overwrite() on any table."""
+    from pyiceberg.exceptions import NoSuchTableError
+
+    df = pd.DataFrame({"id": [1, 2]})
+    mock_table = MagicMock()
+    mock_catalog = MagicMock()
+    # Should not even reach load_table, but set it up defensively
+    mock_catalog.load_table.return_value = mock_table
+
+    with pytest.raises(exceptions.InvalidArgumentValue):
+        with _mock_load_catalog(mock_catalog):
+            wr.s3.to_iceberg(
+                df=df,
+                table_bucket_arn=_MOCK_ARN,
+                namespace=_MOCK_NS,
+                table_name=_MOCK_TABLE,
+                mode="replace",
+            )
+
+    mock_table.append.assert_not_called()
+    mock_table.overwrite.assert_not_called()
+    mock_catalog.load_table.assert_not_called()
+    mock_catalog.create_table.assert_not_called()
+
+
+def test_to_iceberg_append_existing_table():
+    df = pd.DataFrame({"id": [1, 2]})
+    mock_table = MagicMock()
+    mock_catalog = MagicMock()
+    mock_catalog.load_table.return_value = mock_table
+
+    with _mock_load_catalog(mock_catalog):
+        wr.s3.to_iceberg(
+            df=df,
+            table_bucket_arn=_MOCK_ARN,
+            namespace=_MOCK_NS,
+            table_name=_MOCK_TABLE,
+            mode="append",
+        )
+
+    mock_table.append.assert_called_once()
+    mock_table.overwrite.assert_not_called()
+
+
+def test_to_iceberg_overwrite_existing_table():
+    df = pd.DataFrame({"id": [1, 2]})
+    mock_table = MagicMock()
+    mock_catalog = MagicMock()
+    mock_catalog.load_table.return_value = mock_table
+
+    with _mock_load_catalog(mock_catalog):
+        wr.s3.to_iceberg(
+            df=df,
+            table_bucket_arn=_MOCK_ARN,
+            namespace=_MOCK_NS,
+            table_name=_MOCK_TABLE,
+            mode="overwrite",
+        )
+
+    mock_table.overwrite.assert_called_once()
+    mock_table.append.assert_not_called()
+
+
+def test_to_iceberg_append_new_table():
+    from pyiceberg.exceptions import NoSuchTableError
+
+    df = pd.DataFrame({"id": [1, 2]})
+    mock_table = MagicMock()
+    mock_catalog = MagicMock()
+    mock_catalog.load_table.side_effect = NoSuchTableError("not found")
+    mock_catalog.create_table.return_value = mock_table
+
+    with _mock_load_catalog(mock_catalog):
+        wr.s3.to_iceberg(
+            df=df,
+            table_bucket_arn=_MOCK_ARN,
+            namespace=_MOCK_NS,
+            table_name=_MOCK_TABLE,
+            mode="append",
+        )
+
+    mock_catalog.create_table.assert_called_once()
+    mock_table.append.assert_called_once()
+    mock_table.overwrite.assert_not_called()
+
+
+def test_to_iceberg_overwrite_new_table():
+    from pyiceberg.exceptions import NoSuchTableError
+
+    df = pd.DataFrame({"id": [1, 2]})
+    mock_table = MagicMock()
+    mock_catalog = MagicMock()
+    mock_catalog.load_table.side_effect = NoSuchTableError("not found")
+    mock_catalog.create_table.return_value = mock_table
+
+    with _mock_load_catalog(mock_catalog):
+        wr.s3.to_iceberg(
+            df=df,
+            table_bucket_arn=_MOCK_ARN,
+            namespace=_MOCK_NS,
+            table_name=_MOCK_TABLE,
+            mode="overwrite",
+        )
+
+    mock_catalog.create_table.assert_called_once()
+    mock_table.overwrite.assert_called_once()
+    mock_table.append.assert_not_called()

@@ -20,15 +20,18 @@ if TYPE_CHECKING:
 _logger: logging.Logger = logging.getLogger(__name__)
 
 
-def _get_read_details(path: str, pandas_kwargs: dict[str, Any]) -> tuple[str, str | None, str | None]:
-    if pandas_kwargs.get("compression", "infer") == "infer":
-        pandas_kwargs["compression"] = infer_compression(path, compression="infer")
+def _get_read_details(
+    path: str, pandas_kwargs: dict[str, Any]
+) -> tuple[str, str | None, str | None, str | None]:
+    compression: str | None = pandas_kwargs.get("compression", "infer")
+    if compression == "infer":
+        compression = infer_compression(path, compression="infer")
     mode: str = (
-        "r" if pandas_kwargs.get("compression") is None and pandas_kwargs.get("encoding_errors") != "ignore" else "rb"
+        "r" if compression is None and pandas_kwargs.get("encoding_errors") != "ignore" else "rb"
     )
     encoding: str | None = pandas_kwargs.get("encoding", "utf-8")
     newline: str | None = pandas_kwargs.get("lineterminator", None)
-    return mode, encoding, newline
+    return mode, encoding, newline, compression
 
 
 def _read_text_chunked(
@@ -43,7 +46,7 @@ def _read_text_chunked(
     use_threads: bool | int,
     version_id: str | None = None,
 ) -> Iterator[pd.DataFrame]:
-    mode, encoding, newline = _get_read_details(path=path, pandas_kwargs=pandas_kwargs)
+    mode, encoding, newline, compression = _get_read_details(path=path, pandas_kwargs=pandas_kwargs)
     with open_s3_object(
         path=path,
         version_id=version_id,
@@ -55,7 +58,9 @@ def _read_text_chunked(
         s3_additional_kwargs=s3_additional_kwargs,
         newline=newline,
     ) as f:
-        reader: pandas.io.parsers.TextFileReader = parser_func(f, chunksize=chunksize, **pandas_kwargs)
+        reader: pandas.io.parsers.TextFileReader = parser_func(
+            f, chunksize=chunksize, **{**pandas_kwargs, "compression": compression}
+        )
         for df in reader:
             yield _apply_partitions(df=df, dataset=dataset, path=path, path_root=path_root)
 
@@ -99,7 +104,7 @@ def _read_text_file(
     s3_additional_kwargs: dict[str, str] | None,
     dataset: bool,
 ) -> pd.DataFrame:
-    mode, encoding, newline = _get_read_details(path=path, pandas_kwargs=pandas_kwargs)
+    mode, encoding, newline, compression = _get_read_details(path=path, pandas_kwargs=pandas_kwargs)
     try:
         with open_s3_object(
             path=path,
@@ -112,7 +117,7 @@ def _read_text_file(
             s3_additional_kwargs=s3_additional_kwargs,
             newline=newline,
         ) as f:
-            df: pd.DataFrame = parser_func(f, **pandas_kwargs)
+            df: pd.DataFrame = parser_func(f, **{**pandas_kwargs, "compression": compression})
     except botocore.exceptions.ClientError as e:
         if e.response["Error"]["Code"] == "404":
             raise exceptions.NoFilesFound(f"No files Found on: {path}.")

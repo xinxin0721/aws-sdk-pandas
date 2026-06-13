@@ -409,6 +409,32 @@ def test_list_vectors_max_items_truncates() -> None:
     assert len(df) == 3
 
 
+def test_list_vectors_parallel_segments_with_max_items() -> None:
+    """max_items + parallel segments: per-segment cap and global truncation."""
+    client = MagicMock()
+    # Each segment returns 4 records — more than per_segment_cap of 2.
+    client.list_vectors.side_effect = lambda **kw: {
+        "vectors": [{"key": f"s{kw['segmentIndex']}_k{i}"} for i in range(4)],
+    }
+    with _patch_client(client):
+        df = wr.s3.list_vectors(vector_bucket="b", index="i", max_items=5, use_threads=4)
+
+    # 4 API calls, each with correct segmentCount/segmentIndex.
+    assert client.list_vectors.call_count == 4
+    seg_indexes = sorted(call.kwargs["segmentIndex"] for call in client.list_vectors.call_args_list)
+    assert seg_indexes == [0, 1, 2, 3]
+    assert all(call.kwargs["segmentCount"] == 4 for call in client.list_vectors.call_args_list)
+
+    # per_segment_cap = 5 // 4 + 1 = 2 → each segment contributes at most 2 rows.
+    per_segment_cap = 5 // 4 + 1
+    for seg_idx in range(4):
+        seg_keys = [k for k in df["key"].tolist() if k.startswith(f"s{seg_idx}_")]
+        assert len(seg_keys) <= per_segment_cap
+
+    # Global cap enforced.
+    assert len(df) <= 5
+
+
 def test_list_vectors_chunked_true_yields_one_frame_per_page() -> None:
     client = MagicMock()
     client.list_vectors.side_effect = [

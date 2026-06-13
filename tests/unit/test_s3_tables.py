@@ -1,10 +1,18 @@
 import logging
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
 
 import awswrangler as wr
+from awswrangler.exceptions import InvalidArgumentValue
 from awswrangler.s3._s3_tables_catalog import _build_catalog_properties, _parse_table_bucket_arn
+from awswrangler.s3._s3_tables_iceberg import to_iceberg
+
+_FAKE_ARN = "arn:aws:s3tables:us-east-1:123456789012:bucket/b"
+# Bypass the @check_optional_dependency decorator so unit tests work
+# even when pyiceberg is not installed.
+_to_iceberg = to_iceberg.__wrapped__
 
 logging.getLogger("awswrangler").setLevel(logging.DEBUG)
 
@@ -148,3 +156,87 @@ def test_read_limit(s3_table_namespace):
 
     df_out = wr.s3.from_iceberg(table_bucket_arn=bucket_arn, namespace=namespace, table_name="test_limit", limit=3)
     assert len(df_out) == 3
+
+
+# ---------------------------------------------------------------------------
+# to_iceberg mode validation (unit tests with fake catalog / table)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("bad_mode", ["replace", "upsert", "delete", ""])
+def test_to_iceberg_invalid_mode_raises(bad_mode):
+    """Invalid mode must raise InvalidArgumentValue before any catalog interaction."""
+    df = pd.DataFrame({"a": [1]})
+    with pytest.raises(InvalidArgumentValue, match=bad_mode if bad_mode else "Invalid mode"):
+        _to_iceberg(df=df, table_bucket_arn=_FAKE_ARN, namespace="ns", table_name="t", mode=bad_mode)
+
+
+@patch("awswrangler.s3._s3_tables_catalog._load_catalog")
+def test_to_iceberg_invalid_mode_no_write(mock_load):
+    """Invalid mode must not call append() or overwrite()."""
+    mock_table = MagicMock()
+    mock_load.return_value.load_table.return_value = mock_table
+    df = pd.DataFrame({"a": [1]})
+    with pytest.raises(InvalidArgumentValue):
+        _to_iceberg(df=df, table_bucket_arn=_FAKE_ARN, namespace="ns", table_name="t", mode="replace")
+    mock_load.assert_not_called()
+    mock_table.append.assert_not_called()
+    mock_table.overwrite.assert_not_called()
+
+
+@patch("awswrangler.s3._s3_tables_catalog._load_catalog")
+def test_to_iceberg_append_existing_table(mock_load):
+    """Append mode on an existing table must call append()."""
+    pytest.importorskip("pyiceberg")
+    mock_table = MagicMock()
+    mock_load.return_value.load_table.return_value = mock_table
+    df = pd.DataFrame({"a": [1]})
+    _to_iceberg(df=df, table_bucket_arn=_FAKE_ARN, namespace="ns", table_name="t", mode="append")
+    mock_table.append.assert_called_once()
+    mock_table.overwrite.assert_not_called()
+
+
+@patch("awswrangler.s3._s3_tables_catalog._load_catalog")
+def test_to_iceberg_overwrite_existing_table(mock_load):
+    """Overwrite mode on an existing table must call overwrite()."""
+    pytest.importorskip("pyiceberg")
+    mock_table = MagicMock()
+    mock_load.return_value.load_table.return_value = mock_table
+    df = pd.DataFrame({"a": [1]})
+    _to_iceberg(df=df, table_bucket_arn=_FAKE_ARN, namespace="ns", table_name="t", mode="overwrite")
+    mock_table.overwrite.assert_called_once()
+    mock_table.append.assert_not_called()
+
+
+@patch("awswrangler.s3._s3_tables_catalog._load_catalog")
+def test_to_iceberg_append_new_table(mock_load):
+    """Append mode on a non-existent table must create it, then call append()."""
+    pyiceberg = pytest.importorskip("pyiceberg")
+    from pyiceberg.exceptions import NoSuchTableError
+
+    mock_table = MagicMock()
+    mock_catalog = mock_load.return_value
+    mock_catalog.load_table.side_effect = NoSuchTableError("ns.t")
+    mock_catalog.create_table.return_value = mock_table
+    df = pd.DataFrame({"a": [1]})
+    _to_iceberg(df=df, table_bucket_arn=_FAKE_ARN, namespace="ns", table_name="t", mode="append")
+    mock_catalog.create_table.assert_called_once()
+    mock_table.append.assert_called_once()
+    mock_table.overwrite.assert_not_called()
+
+
+@patch("awswrangler.s3._s3_tables_catalog._load_catalog")
+def test_to_iceberg_overwrite_new_table(mock_load):
+    """Overwrite mode on a non-existent table must create it, then call overwrite()."""
+    pyiceberg = pytest.importorskip("pyiceberg")
+    from pyiceberg.exceptions import NoSuchTableError
+
+    mock_table = MagicMock()
+    mock_catalog = mock_load.return_value
+    mock_catalog.load_table.side_effect = NoSuchTableError("ns.t")
+    mock_catalog.create_table.return_value = mock_table
+    df = pd.DataFrame({"a": [1]})
+    _to_iceberg(df=df, table_bucket_arn=_FAKE_ARN, namespace="ns", table_name="t", mode="overwrite")
+    mock_catalog.create_table.assert_called_once()
+    mock_table.overwrite.assert_called_once()
+    mock_table.append.assert_not_called()

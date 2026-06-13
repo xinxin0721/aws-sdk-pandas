@@ -215,6 +215,9 @@ def to_iceberg(
     ...     table_name="my_table",
     ... )
     """
+    if mode not in ("append", "overwrite"):
+        raise exceptions.InvalidArgumentValue(f"Invalid mode {mode!r}. Allowed values: 'append', 'overwrite'.")
+
     from pyiceberg.exceptions import NoSuchNamespaceError, NoSuchTableError, RESTError  # noqa: PLC0415
 
     from awswrangler.s3._s3_tables_catalog import _load_catalog  # noqa: PLC0415
